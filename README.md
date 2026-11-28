@@ -26,12 +26,17 @@ Testes: `node --test lib/pagamento.test.ts` (regra de pagamento) e `node scripts
 | 100 | Admin. geral de lojas | + tudo das lojas dele: faturamento de qualquer período, doação/estragou, estoque, **Recuperados**, metas (da loja e individuais), produtos, perfis, **remover** (tirar pessoa da loja/empresa, desfazer lançamento de outros, devolução e recuperação), Histórico e auditoria |
 | 200 | Admin. do sistema | tudo, todas as lojas, cria lojas, **exclui usuários** na Gestão (sem histórico: apaga de vez; com vendas/lançamentos: arquiva com usuário `excluido-…`, o nome fica nas vendas antigas). O usuário (login) sempre fica livre para cadastrar outra pessoa |
 
-**Faturamento só para Admin (>= 100).** Vendedor e chefe: valores só do dia de hoje (Detalhado e Fechamento do dia,
-sem escolher data); em outros períodos (Combos/Produtos) só quantidades — sem nenhum valor.
+**Faturamento só para Admin (>= 100).** Vendedor e chefe: **Detalhado** de um dia, de hoje até **4 dias atrás**, com as
+vendas (e valores) deles e dos colegas da loja (`private.relatorio_completo`); **Fechamento do dia** só hoje; em outros
+períodos (Combos/Produtos, com atalhos Hoje / Este mês / Mês passado) só quantidades — sem nenhum valor.
 **Privacidade** (botão em Relatórios, só admin do sistema): vendedores marcados (`privacidade`, `definir_privacidade`)
 têm nome, vendas e valores por forma retirados do Detalhado, do Fechamento do dia e do total da loja para todos abaixo
 do 200 (a própria pessoa ainda vê as dela no Detalhado). Combos, Produtos e Ranking (quantidades) não mudam.
 Na aba **Combos**, vendedor e chefe veem os combos de **todos os vendedores da loja** (`relatorio_combos`, só quantidades).
+Quem está em Privacidade também fica fora do Detalhado dos colegas (só a própria pessoa vê as dela).
+**Filtros de pessoas**: Relatórios (Detalhado e Combos), Histórico e Recuperados filtram por **ativos / inativos**
+(ativo = ativo na empresa e na loja; `components/equipe.tsx`) e separam as listas em Ativos e Inativos.
+Relatórios e Histórico têm filtro de **loja** (Histórico: eventos e alterações pela loja, acessos pela equipe da loja).
 
 ## Arquitetura
 

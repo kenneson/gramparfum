@@ -42,6 +42,7 @@ type Ctx = {
   lojaId: number | null;
   idioma: Idioma;
   t: Dict;
+  escolherLoja: (id: number) => void;
 };
 const AppCtx = createContext<Ctx | null>(null);
 export const useApp = () => useContext(AppCtx)!;
@@ -74,6 +75,10 @@ function usePendencias(ativo: boolean, pathname: string) {
   return ativo ? lista : [];
 }
 
+const lembrarLoja = (id: number) => {
+  document.cookie = `${LOJA_COOKIE}=${id}; path=/; max-age=31536000; samesite=lax`;
+};
+
 export function Shell({
   profile,
   lojas,
@@ -99,7 +104,7 @@ export function Shell({
 
   const escolherLoja = (id: number) => {
     setEscolhida(id);
-    document.cookie = `${LOJA_COOKIE}=${id}; path=/; max-age=31536000; samesite=lax`;
+    lembrarLoja(id);
   };
 
   const trocarIdioma = () =>
@@ -147,7 +152,7 @@ export function Shell({
   );
 
   return (
-    <AppCtx.Provider value={{ profile, lojas, lojaId, idioma, t }}>
+    <AppCtx.Provider value={{ profile, lojas, lojaId, idioma, t, escolherLoja }}>
       {/* celular: barra embaixo · celular deitado e tablet (md): trilho de ícones · desktop (xl): barra lateral completa.
           Laterais com env(safe-area-inset-*): deitado, o notch/ilha fica de um dos lados. */}
       <div className="pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:pl-[calc(5.5rem+env(safe-area-inset-left))] deitado:pl-[calc(5.5rem+env(safe-area-inset-left))] xl:pl-60">

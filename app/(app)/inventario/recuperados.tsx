@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Banknote, CircleCheck, Handshake, LoaderCircle, PackageCheck, Undo2 } from "lucide-react";
 import { toast } from "sonner";
+import { FiltroSituacao, OpcoesPessoas, passa, useEquipe, type Situacao } from "@/components/equipe";
 import { createClient } from "@/lib/supabase/client";
 import { useData } from "@/lib/use-data";
 import { FORMAS, dataHora, money, num } from "@/lib/domain";
@@ -263,22 +264,10 @@ function Resolver({ div, onClose, onSaved }: { div: Div; onClose: () => void; on
   const [forma, setForma] = useState(2);
   const [pessoa, setPessoa] = useState(div.contado_por_id ?? "");
   const [comentario, setComentario] = useState("");
-  const [membros, setMembros] = useState<{ id: string; nome: string }[]>([]);
+  const [situacao, setSituacao] = useState<Situacao>("ativos");
   const [enviando, setEnviando] = useState(false);
-
-  useEffect(() => {
-    supabase
-      .from("loja_membros")
-      .select("profiles!inner(id, nome)")
-      .eq("loja_id", lojaId!)
-      .then(({ data }) =>
-        setMembros(
-          ((data ?? []) as unknown as { profiles: { id: string; nome: string } }[])
-            .map((m) => m.profiles)
-            .sort((a, b) => a.nome.localeCompare(b.nome)),
-        ),
-      );
-  }, [lojaId]);
+  const equipe = useEquipe(lojaId);
+  const membros = [...(equipe ?? new Map()).entries()].map(([id, m]) => ({ id, ...m }));
 
   const n = Number(qtd);
   const v = Number(valor.replace(",", "."));
@@ -375,16 +364,18 @@ function Resolver({ div, onClose, onSaved }: { div: Div; onClose: () => void; on
             />
           </Field>
           {tipo !== "produto" && (
-            <Field label={sobra ? "Pessoa (opcional)" : "Pessoa"}>
-              <Select value={pessoa} onChange={(e) => setPessoa(e.target.value)}>
-                <option value="">Escolha…</option>
-                {membros.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.nome}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <>
+              <FiltroSituacao label="Mostrar" value={situacao} onChange={setSituacao} />
+              <Field label={sobra ? "Pessoa (opcional)" : "Pessoa"} className="col-span-2">
+                <Select value={pessoa} onChange={(e) => setPessoa(e.target.value)}>
+                  <option value="">Escolha…</option>
+                  {/* quem contou fica sempre na lista, mesmo fora do filtro */}
+                  <OpcoesPessoas
+                    pessoas={membros.filter((m) => m.id === pessoa || passa(situacao, m.ativo))}
+                  />
+                </Select>
+              </Field>
+            </>
           )}
         </div>
         {tipo === "valor" && (

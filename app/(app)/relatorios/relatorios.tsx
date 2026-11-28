@@ -31,6 +31,7 @@ import { SemLoja, useApp } from "@/components/shell";
 import { ICONES, Pagamento } from "../caixa/pagamento";
 import { Exportar } from "@/components/exportar";
 import { anularComChefe } from "./actions";
+import { FiltroSituacao, OpcoesPessoas, ativoNa, passa, useEquipe, type Equipe, type Situacao } from "@/components/equipe";
 
 // Vem de relatorio_vendas. Perfil < 100 em vários dias: total, troco e preco vêm null e só pagamentos em dinheiro.
 type Venda = {
@@ -90,22 +91,45 @@ const combos = (v: Venda) => v.venda_itens.reduce((s, i) => s + Number(i.valor_c
 // devolução que conta: ativa e com o dinheiro devolvido (é como cancelar a venda desses produtos)
 const conta = (d: Devolucao) => d.devolve_valor && !d.desfeita;
 const combosDev = (d: Devolucao) => d.itens.reduce((s, i) => s + Number(i.valor_combo) * i.quantidade, 0);
+// AAAA-MM-DD com n dias a menos / primeiro e último dia do mês (n meses atrás)
+const menosDias = (dia: string, n: number) =>
+  new Date(Date.parse(`${dia}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+const mes = (dia: string, atras: number) => {
+  const [a, m] = dia.split("-").map(Number);
+  const ini = new Date(Date.UTC(a, m - 1 - atras, 1));
+  const fim = new Date(Date.UTC(a, m - atras, 0));
+  return [ini.toISOString().slice(0, 10), fim.toISOString().slice(0, 10)] as const;
+};
+// Detalhado de vendedor e chefe: de hoje até 4 dias atrás (regra também no banco, private.relatorio_completo)
+const DIAS_DETALHADO = 4;
 
 export function Relatorios() {
-  const { lojaId, t, profile } = useApp();
+  const { lojaId, lojas, t, profile, escolherLoja } = useApp();
+  const equipe = useEquipe(lojaId);
   const [aba, setAba] = useState<Aba>("detalhado");
   const [d1Escolhido, setD1] = useState(hojeISO);
   const [d2, setD2] = useState(hojeISO);
   const [aberta, setAberta] = useState<Venda | null>(null);
   const [editando, setEditando] = useState<Venda | null>(null);
   const [privacidade, setPrivacidade] = useState(false);
-  // Faturamento só para a Administração. Vendedor/chefe: valores só do dia de hoje (fechamento de caixa);
-  // outros períodos só em quantidade de combos/produtos. A regra vale também no banco.
+  // Faturamento só para a Administração. Vendedor/chefe: Detalhado de um dia, de hoje até 4 dias atrás (as próprias
+  // vendas e as dos colegas, menos quem está em Privacidade); Fechamento só hoje; outros períodos só em quantidade
+  // de combos/produtos. A regra vale também no banco.
   const restrito = profile.role < 100;
   const umDia = aba === "fechamento" || (restrito && aba === "detalhado");
-  const soHoje = restrito && umDia;
-  const d1 = soHoje ? hojeISO() : d1Escolhido;
+  const soHoje = restrito && aba === "fechamento";
+  const hoje = hojeISO();
+  const minDia = restrito && aba === "detalhado" ? menosDias(hoje, DIAS_DETALHADO) : undefined;
+  const d1 = soHoje
+    ? hoje
+    : minDia && (d1Escolhido < minDia || d1Escolhido > hoje)
+      ? hoje
+      : d1Escolhido;
   const ate = umDia ? d1 : d2;
+  const periodo = (de: string, a: string) => {
+    setD1(de);
+    setD2(a);
+  };
 
   // Fechamento do dia: vendedor também fecha o caixa quando o chefe não está, então vê a loja toda (só hoje)
   const lojaToda = aba === "fechamento";
@@ -153,31 +177,64 @@ export function Relatorios() {
           </div>
         }
       />
-      {soHoje ? (
-        <p className="mb-6 rounded-xl bg-card px-4 py-3 text-sm text-muted shadow-card">
-          <b className="text-ink">Hoje, {d1.split("-").reverse().join("/")}.</b> Os valores aparecem só do dia de hoje, para
-          o fechamento de caixa. Para ver o que a loja toda vendeu (em quantidade, qualquer dia), use{" "}
-          <b className="text-ink">Combos</b> e <b className="text-ink">Produtos</b>.
-        </p>
-      ) : (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:flex">
-          <Field label={umDia ? "Dia" : "De"}>
-            <Input
-              type="date"
-              value={d1}
-              max={umDia ? undefined : d2}
-              onChange={(e) => {
-                setD1(e.target.value);
-                if (umDia) setD2(e.target.value);
-              }}
-            />
+      <div className="mb-6 flex flex-wrap items-end gap-3">
+        {lojas.length > 1 && (
+          <Field label="Loja" className="w-full sm:w-auto">
+            <Select value={lojaId ?? ""} onChange={(e) => escolherLoja(Number(e.target.value))}>
+              {lojas.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.nome}
+                </option>
+              ))}
+            </Select>
           </Field>
-          {!umDia && (
-            <Field label="Até">
-              <Input type="date" value={d2} min={d1} onChange={(e) => setD2(e.target.value)} />
+        )}
+        {!soHoje && (
+          <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto">
+            <Field label={umDia ? "Dia" : "De"}>
+              <Input
+                type="date"
+                value={d1}
+                min={minDia}
+                max={umDia ? (minDia ? hoje : undefined) : d2}
+                onChange={(e) => {
+                  setD1(e.target.value);
+                  if (umDia) setD2(e.target.value);
+                }}
+              />
             </Field>
-          )}
-        </div>
+            {!umDia && (
+              <Field label="Até">
+                <Input type="date" value={d2} min={d1} onChange={(e) => setD2(e.target.value)} />
+              </Field>
+            )}
+          </div>
+        )}
+        {!umDia && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => periodo(hoje, hoje)}>
+              Hoje
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => periodo(...mes(hoje, 0))}>
+              Este mês
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => periodo(...mes(hoje, 1))}>
+              Mês passado
+            </Button>
+          </div>
+        )}
+      </div>
+      {soHoje && (
+        <p className="-mt-3 mb-6 rounded-xl bg-card px-4 py-3 text-sm text-muted shadow-card">
+          <b className="text-ink">Hoje, {d1.split("-").reverse().join("/")}.</b> O fechamento de caixa é só do dia de
+          hoje. Para ver dias anteriores use o <b className="text-ink">Detalhado</b> (até {DIAS_DETALHADO} dias atrás) ou{" "}
+          <b className="text-ink">Combos</b> e <b className="text-ink">Produtos</b> (em quantidade, qualquer período).
+        </p>
+      )}
+      {restrito && aba === "detalhado" && (
+        <p className="-mt-3 mb-5 text-xs text-muted">
+          Vendas suas e dos colegas da loja, de hoje até {DIAS_DETALHADO} dias atrás.
+        </p>
       )}
       {restrito && !umDia && (
         <p className="-mt-3 mb-5 text-xs text-muted">Em vários dias só aparecem quantidades, sem valores.</p>
@@ -188,14 +245,18 @@ export function Relatorios() {
           <LoaderCircle className="animate-spin" />
         </div>
       ) : aba === "detalhado" ? (
-        <Detalhado vendas={vendas} onAbrir={setAberta} />
+        <Detalhado vendas={vendas} equipe={equipe} onAbrir={setAberta} />
       ) : aba === "fechamento" ? (
         <Fechamento key={d1} vendas={vendas} caixa={caixa} dia={d1} onChange={carregar} />
       ) : aba === "combos" ? (
         restrito ? (
-          <CombosEquipe de={d1} ate={ate} />
+          <CombosEquipe de={d1} ate={ate} equipe={equipe} />
         ) : (
-          <Combos vendas={vendas.filter((v) => !v.anulada)} devolucoes={caixa.devolucoes.filter(conta)} />
+          <Combos
+            vendas={vendas.filter((v) => !v.anulada)}
+            devolucoes={caixa.devolucoes.filter(conta)}
+            equipe={equipe}
+          />
         )
       ) : restrito ? (
         <ProdutosEquipe de={d1} ate={ate} />
@@ -240,37 +301,53 @@ export function Relatorios() {
   );
 }
 
-function Detalhado({ vendas, onAbrir }: { vendas: Venda[]; onAbrir: (v: Venda) => void }) {
+function Detalhado({
+  vendas,
+  equipe,
+  onAbrir,
+}: {
+  vendas: Venda[];
+  equipe: Equipe | undefined;
+  onAbrir: (v: Venda) => void;
+}) {
   const { idioma } = useApp();
   const [vendedor, setVendedor] = useState("");
+  const [situacao, setSituacao] = useState<Situacao>("todos");
   const [forma, setForma] = useState(0);
 
   const vendedores = useMemo(
     () =>
-      [...new Map(vendas.map((v) => [v.vendedor_id, v.vendedor.nome])).entries()].sort((a, b) =>
-        a[1].localeCompare(b[1]),
-      ),
-    [vendas],
+      [...new Map(vendas.map((v) => [v.vendedor_id, v.vendedor.nome])).entries()].map(([id, nome]) => ({
+        id,
+        nome,
+        ativo: ativoNa(equipe, id),
+      })),
+    [vendas, equipe],
   );
+  const doVendedor = (v: Venda) =>
+    vendedor ? v.vendedor_id === vendedor : passa(situacao, ativoNa(equipe, v.vendedor_id));
   const lista = vendas.filter(
-    (v) => (!vendedor || v.vendedor_id === vendedor) && (!forma || v.venda_pagamentos.some((p) => p.forma === forma)),
+    (v) => doVendedor(v) && (!forma || v.venda_pagamentos.some((p) => p.forma === forma)),
   );
   const validas = lista.filter((v) => !v.anulada);
 
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:max-w-xl">
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:max-w-3xl lg:grid-cols-3">
+        <FiltroSituacao
+          value={situacao}
+          onChange={(s) => {
+            setSituacao(s);
+            if (vendedor && !passa(s, ativoNa(equipe, vendedor))) setVendedor("");
+          }}
+        />
         <Field label="Vendedor">
           <Select value={vendedor} onChange={(e) => setVendedor(e.target.value)}>
             <option value="">Todos</option>
-            {vendedores.map(([id, nome]) => (
-              <option key={id} value={id}>
-                {nome}
-              </option>
-            ))}
+            <OpcoesPessoas pessoas={vendedores} situacao={situacao} />
           </Select>
         </Field>
-        <Field label="Forma de pagamento">
+        <Field label="Forma de pagamento" className="col-span-2 lg:col-span-1">
           <Select value={forma} onChange={(e) => setForma(Number(e.target.value))}>
             <option value={0}>Todas</option>
             {Object.entries(FORMAS).map(([id, nome]) => (
@@ -302,7 +379,7 @@ function Detalhado({ vendas, onAbrir }: { vendas: Venda[]; onAbrir: (v: Venda) =
 
       {/* os cartões ignoram o filtro de forma (senão as outras formas encolhem); tocar num cartão filtra a lista */}
       <FormasPagamento
-        vendas={vendas.filter((v) => !v.anulada && (!vendedor || v.vendedor_id === vendedor))}
+        vendas={vendas.filter((v) => !v.anulada && doVendedor(v))}
         forma={forma}
         onForma={setForma}
       />
@@ -454,8 +531,9 @@ function Pagos({ venda }: { venda: Venda }) {
 }
 
 // Vendedor e chefe: combos de toda a equipe no período (relatorio_combos), só quantidades — sem valores em R$
-function CombosEquipe({ de, ate }: { de: string; ate: string }) {
+function CombosEquipe({ de, ate, equipe }: { de: string; ate: string; equipe: Equipe | undefined }) {
   const { lojaId, profile } = useApp();
+  const [situacao, setSituacao] = useState<Situacao>("todos");
   const chave = `${de}|${ate}`;
   const buscar = useCallback(async () => {
     const { data, error } = await supabase.rpc("relatorio_combos", { p_loja_id: lojaId!, p_de: de, p_ate: ate });
@@ -471,16 +549,24 @@ function CombosEquipe({ de, ate }: { de: string; ate: string }) {
         <LoaderCircle className="animate-spin" />
       </div>
     );
-  const linhas = data.linhas;
-  if (linhas.length === 0) return <Empty>Nenhuma venda no período.</Empty>;
+  const linhas = data.linhas.filter((l) => passa(situacao, ativoNa(equipe, l.vendedor_id)));
 
   return (
     <>
-      <p className="mb-3 text-sm text-muted">Combos de todos os vendedores da loja no período.</p>
+      <p className="mb-3 text-sm text-muted">
+        Combos de todos os vendedores da loja no período (você e os colegas), só em quantidade.
+      </p>
+      <FiltroSituacao value={situacao} onChange={setSituacao} className="mb-4 lg:max-w-xs" />
+      {linhas.length === 0 ? (
+        <Empty>Nenhuma venda no período.</Empty>
+      ) : (
       <Tabela
         head={["Vendedor", "Vendas", "Combos"]}
         rows={linhas.map((l) => [
-          l.vendedor_id === profile.id ? <b key="n">{l.nome} (você)</b> : l.nome,
+          <span key="n">
+            {l.vendedor_id === profile.id ? <b>{l.nome} (você)</b> : l.nome}
+            {!ativoNa(equipe, l.vendedor_id) && <span className="ml-2"><Badge>inativo</Badge></span>}
+          </span>,
           num(l.vendas),
           num(Number(l.combos), 2),
         ])}
@@ -493,37 +579,62 @@ function CombosEquipe({ de, ate }: { de: string; ate: string }) {
           ),
         ]}
       />
+      )}
     </>
   );
 }
 
 // Combos por vendedor; devolução com valor devolvido tira os combos (na data da devolução, como no ranking)
-function Combos({ vendas, devolucoes }: { vendas: Venda[]; devolucoes: Devolucao[] }) {
+function Combos({
+  vendas,
+  devolucoes,
+  equipe,
+}: {
+  vendas: Venda[];
+  devolucoes: Devolucao[];
+  equipe: Equipe | undefined;
+}) {
   const { idioma } = useApp();
-  type L = { nome: string; combos: number; dinheiro: number; vendas: number };
+  const [situacao, setSituacao] = useState<Situacao>("todos");
+  type L = { id: string; nome: string; combos: number; dinheiro: number; vendas: number };
   const mapa = vendas.reduce((m, v) => {
-    const r = m.get(v.vendedor_id) ?? { nome: v.vendedor.nome, combos: 0, dinheiro: 0, vendas: 0 };
+    const r = m.get(v.vendedor_id) ?? { id: v.vendedor_id, nome: v.vendedor.nome, combos: 0, dinheiro: 0, vendas: 0 };
     r.combos += combos(v);
     r.vendas += Number(v.total);
     r.dinheiro += pagoEm(v, 2);
     return m.set(v.vendedor_id, r);
   }, new Map<string, L>());
   for (const d of devolucoes) {
-    const r = mapa.get(d.vendedor_id) ?? { nome: d.vendedor, combos: 0, dinheiro: 0, vendas: 0 };
+    const r = mapa.get(d.vendedor_id) ?? { id: d.vendedor_id, nome: d.vendedor, combos: 0, dinheiro: 0, vendas: 0 };
     r.combos -= combosDev(d);
     mapa.set(d.vendedor_id, r);
   }
-  const linhas = [...mapa.values()].sort((a, b) => b.combos - a.combos);
-
-  if (linhas.length === 0) return <Empty>Nenhuma venda no período.</Empty>;
+  const linhas = [...mapa.values()]
+    .filter((l) => passa(situacao, ativoNa(equipe, l.id)))
+    .sort((a, b) => b.combos - a.combos);
   const soma = (k: "combos" | "dinheiro" | "vendas") => linhas.reduce((s, l) => s + l[k], 0);
 
   return (
-    <Tabela
-      head={["Vendedor", "Combos", "Dinheiro", "Vendas"]}
-      rows={linhas.map((l) => [l.nome, num(l.combos, 2), money(l.dinheiro, idioma), money(l.vendas, idioma)])}
-      foot={["Total", num(soma("combos"), 2), money(soma("dinheiro"), idioma), money(soma("vendas"), idioma)]}
-    />
+    <>
+      <FiltroSituacao value={situacao} onChange={setSituacao} className="mb-4 lg:max-w-xs" />
+      {linhas.length === 0 ? (
+        <Empty>Nenhuma venda no período.</Empty>
+      ) : (
+        <Tabela
+          head={["Vendedor", "Combos", "Dinheiro", "Vendas"]}
+          rows={linhas.map((l) => [
+            <span key="n">
+              {l.nome}
+              {!ativoNa(equipe, l.id) && <span className="ml-2"><Badge>inativo</Badge></span>}
+            </span>,
+            num(l.combos, 2),
+            money(l.dinheiro, idioma),
+            money(l.vendas, idioma),
+          ])}
+          foot={["Total", num(soma("combos"), 2), money(soma("dinheiro"), idioma), money(soma("vendas"), idioma)]}
+        />
+      )}
+    </>
   );
 }
 
@@ -636,6 +747,8 @@ function Ticket({
   const [enviando, setEnviando] = useState(false);
   const chefe = profile.role >= 90;
   const podeEditar = chefe && !venda.anulada;
+  // vendedor vê as vendas dos colegas no Detalhado, mas só pede anulação das próprias
+  const podeAnular = !venda.anulada && (chefe || venda.vendedor_id === profile.id);
 
   useEffect(() => {
     if (!podeEditar) return;
@@ -768,7 +881,7 @@ function Ticket({
             </div>
           )}
 
-          {!venda.anulada &&
+          {podeAnular &&
             (anulando ? (
               <form
                 onSubmit={anular}

@@ -139,6 +139,15 @@ const nomeDe = (p: unknown) => (p as { nome: string } | null)?.nome ?? "Sistema 
 const diasAtras = (d: number) => new Date(Date.now() - d * 86_400_000).toLocaleDateString("sv-SE", { timeZone: TZ });
 const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
 type Aba = "eventos" | "alteracoes" | "acessos";
+type Situacao = "todos" | "ativos" | "inativos";
+const SEM_NINGUEM = "00000000-0000-0000-0000-000000000000"; // .in() com lista vazia
+
+// Filtro de pessoa nas três abas: uma pessoa, ou todas as ativas / inativas da seleção
+type Filtravel<Q> = {
+  eq(coluna: string, valor: string): Q;
+  in(coluna: string, valores: string[]): Q;
+  not(coluna: string, operador: string, valor: string): Q;
+};
 
 export default async function HistoricoPage({ searchParams }: PageProps<"/historico">) {
   await requireRole(100);
@@ -147,16 +156,18 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
   const aba: Aba = s("aba") === "alteracoes" || s("aba") === "acessos" ? (s("aba") as Aba) : "eventos";
   const de = DATA_RE.test(s("de")) ? s("de") : diasAtras(6);
   const ate = DATA_RE.test(s("ate")) ? s("ate") : hojeISO();
-  const pessoa = /^[0-9a-f-]{36}$/.test(s("pessoa")) ? s("pessoa") : "";
+  const pessoaPedida = /^[0-9a-f-]{36}$/.test(s("pessoa")) ? s("pessoa") : "";
+  const situacao: Situacao = s("situacao") === "ativos" || s("situacao") === "inativos" ? (s("situacao") as Situacao) : "todos";
   const tipo = s("tipo");
   const ini = intervaloDia(de).de;
   const fim = intervaloDia(ate).ate;
 
   const supabase = await createClient();
-  const [{ data: pessoas }, { data: produtos }, { data: lojas }] = await Promise.all([
-    supabase.from("profiles").select("id, nome").order("nome"),
+  const [{ data: pessoas }, { data: produtos }, { data: lojas }, { data: membros }] = await Promise.all([
+    supabase.from("profiles").select("id, nome, ativo, usuario, role").order("nome"),
     supabase.from("produtos").select("id, nome"),
-    supabase.from("lojas").select("id, nome"),
+    supabase.from("lojas").select("id, nome, ativo").order("nome"),
+    supabase.from("loja_membros").select("loja_id, user_id, ativo"),
   ]);
   const nomes: Nomes = {
     pessoas: new Map((pessoas ?? []).map((p) => [p.id as string, p.nome as string])),
@@ -164,7 +175,31 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
     lojas: new Map((lojas ?? []).map((l) => [l.id as number, l.nome as string])),
   };
 
-  const filtros = { aba, de, ate, pessoa, tipo };
+  const loja = (lojas ?? []).some((l) => String(l.id) === s("loja")) ? Number(s("loja")) : 0;
+  // Ativo = ativo na empresa e ativo na loja escolhida (ou em alguma loja); admin do sistema vale para todas as lojas.
+  // Quem foi excluído (excluido-…) ou saiu da loja é inativo.
+  const naLoja = (id: string, soAtivo: boolean) =>
+    (membros ?? []).some((m) => m.user_id === id && (!loja || m.loja_id === loja) && (!soAtivo || m.ativo));
+  const equipe = (pessoas ?? [])
+    .filter((p) => !loja || p.role === 200 || naLoja(p.id, false))
+    .map((p) => ({
+      id: p.id as string,
+      nome: p.nome as string,
+      ativo: p.ativo && !String(p.usuario).startsWith("excluido-") && (p.role === 200 || naLoja(p.id, true)),
+    }));
+  const visiveis = equipe.filter((p) => situacao === "todos" || (situacao === "ativos") === p.ativo);
+  // pessoa fora da loja/situação escolhida: ignora (senão o filtro fica escondido)
+  const pessoa = visiveis.some((p) => p.id === pessoaPedida) ? pessoaPedida : "";
+  const ids = (xs: typeof equipe) => (xs.length ? xs.map((p) => p.id) : [SEM_NINGUEM]);
+  const filtrarPessoa = <Q extends Filtravel<Q>>(q: Q, coluna: string, porLoja: boolean): Q => {
+    if (pessoa) return q.eq(coluna, pessoa);
+    // sem loja, "inativos" = todos menos os ativos (lista curta); com loja, a equipe da loja
+    if (situacao === "inativos" && !loja) return q.not(coluna, "in", `(${ids(equipe.filter((p) => p.ativo)).join(",")})`);
+    if (situacao !== "todos" || (loja && porLoja)) return q.in(coluna, ids(visiveis));
+    return q;
+  };
+
+  const filtros = { aba, de, ate, pessoa, tipo, loja: loja ? String(loja) : "", situacao: situacao === "todos" ? "" : situacao };
   const href = (patch: Partial<typeof filtros>) =>
     `/historico?${new URLSearchParams(Object.entries({ ...filtros, ...patch }).filter(([, v]) => v) as [string, string][])}`;
 
@@ -177,7 +212,8 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
       .lte("created_at", fim)
       .order("created_at", { ascending: false })
       .limit(500);
-    if (pessoa) q = q.eq("user_id", pessoa);
+    q = filtrarPessoa(q, "user_id", false);
+    if (loja) q = q.eq("loja_id", loja);
     if (tipo && tipo in TIPOS) q = q.eq("tipo", tipo);
     const { data: eventos } = await q;
     conteudo = (
@@ -234,7 +270,8 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
       .lte("created_at", fim)
       .order("created_at", { ascending: false })
       .limit(500);
-    if (pessoa) q = q.eq("user_id", pessoa);
+    q = filtrarPessoa(q, "user_id", false);
+    if (loja) q = q.eq("loja_id", loja);
     if (tipo && tipo in TABELAS) q = q.eq("tabela", tipo);
     const { data: alts } = await q;
     const linhas = (alts ?? []).map((a) => ({
@@ -297,7 +334,7 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
       .lte("entrada", fim)
       .order("entrada", { ascending: false })
       .limit(500);
-    if (pessoa) q = q.eq("user_id", pessoa);
+    q = filtrarPessoa(q, "user_id", true); // acesso não tem loja: filtra pela equipe da loja
     const { data: acessos } = await q;
     conteudo = (
       <section>
@@ -393,15 +430,47 @@ export default async function HistoricoPage({ searchParams }: PageProps<"/histor
           Até
           <input type="date" name="ate" defaultValue={ate} max={hojeISO()} className={CAMPO} />
         </label>
-        <label className="col-span-2 flex flex-col gap-1.5 text-sm font-medium sm:col-span-1">
+        {(lojas?.length ?? 0) > 1 && (
+          <label className="col-span-2 flex flex-col gap-1.5 text-sm font-medium sm:col-span-1">
+            Loja
+            <select name="loja" defaultValue={loja || ""} className={CAMPO}>
+              <option value="">Todas</option>
+              {(lojas ?? []).map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.nome}
+                  {!l.ativo && " (inativa)"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Pessoas
+          <select name="situacao" defaultValue={situacao} className={CAMPO}>
+            <option value="todos">Ativas e inativas</option>
+            <option value="ativos">Só ativas</option>
+            <option value="inativos">Só inativas</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
           Pessoa
           <select name="pessoa" defaultValue={pessoa} className={CAMPO}>
             <option value="">Todas</option>
-            {(pessoas ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nome}
-              </option>
-            ))}
+            {[true, false].map((ativo) => {
+              const grupo = visiveis.filter((p) => p.ativo === ativo);
+              return (
+                grupo.length > 0 && (
+                  <optgroup key={String(ativo)} label={ativo ? "Ativas" : "Inativas"}>
+                    {grupo.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nome}
+                        {!ativo && " (inativa)"}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              );
+            })}
           </select>
         </label>
         {opcoesTipo && (

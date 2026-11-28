@@ -223,7 +223,9 @@ await as(
   CHEFE,
   'select public.finalizar_venda(2, \'[{"forma":2,"valor":10}]\')',
 );
-assert.equal((await rel(VEND, hoje, hoje)).length, 1);
+assert.equal((await rel(VEND, hoje, hoje)).length, 2, "vendedor: Detalhado de um dia recente com os colegas");
+assert.ok((await rel(VEND, hoje, hoje)).every((v) => v.total !== null), "com valores");
+assert.equal((await rel(VEND, ontem, hoje)).length, 1, "vendedor: vários dias só as próprias");
 assert.equal((await rel(CHEFE, hoje, hoje)).length, 2);
 // fechamento do dia: vendedor vê a loja toda, com valores, só hoje
 const fech = async (uid, de, ate) =>
@@ -246,6 +248,7 @@ await as(SIS, "select public.definir_privacidade(1, $1)", [[CHEFE]]);
 assert.equal((await as(VEND, "select * from public.privacidade")).length, 0, "vendedor não sabe quem é privativo");
 assert.equal((await as(SIS, "select * from public.privacidade")).length, 1);
 assert.equal((await fech(VEND, hoje, hoje)).length, 1, "fechamento sem a venda do privativo");
+assert.equal((await rel(VEND, hoje, hoje)).length, 1, "Detalhado dos colegas sem o privativo");
 assert.equal((await rel(ADM, hoje, hoje)).length, 1, "admin de lojas também não vê");
 assert.equal((await rel(CHEFE, hoje, hoje)).length, 2, "o próprio privativo vê as dele no Detalhado");
 assert.equal((await fech(CHEFE, hoje, hoje)).length, 1, "mas não no fechamento da loja");
@@ -283,11 +286,20 @@ assert.deepEqual(
 );
 // vários dias abaixo da administração: nenhum valor (nem o dinheiro); dia anterior sozinho também não
 assert.deepEqual((await rel(CHEFE, ontem, hoje))[1].venda_pagamentos, []);
+// Detalhado: até 4 dias atrás vendedor e chefe veem com valores (e o vendedor vê a venda do colega); 5 dias, não
+const diaMenos = async (n) =>
+  (await db.query("select ((now() at time zone 'America/Sao_Paulo')::date - $1::int)::text d", [n])).rows[0].d;
+await db.exec(`update public.vendas set created_at = created_at - interval '4 days' where id = ${venda}`);
+const d4 = await diaMenos(4);
+assert.equal(Number((await rel(CHEFE, d4, d4))[0].total), 90, "chefe: 4 dias atrás com valores");
+assert.equal(Number((await rel(VEND, d4, d4))[0].total), 90, "vendedor: 4 dias atrás com valores");
+assert.equal((await fech(VEND, d4, d4))[0].total, null, "fechamento da loja: valores só hoje");
 await db.exec(`update public.vendas set created_at = created_at - interval '1 day' where id = ${venda}`);
-const [velha] = await rel(CHEFE, ontem, ontem);
-assert.equal(velha.total, null, "chefe: só hoje tem valores");
-assert.equal(Number((await rel(ADM, ontem, ontem))[0].total), 90, "admin: qualquer dia");
-await db.exec(`update public.vendas set created_at = created_at + interval '1 day' where id = ${venda}`);
+const d5 = await diaMenos(5);
+const [velha] = await rel(CHEFE, d5, d5);
+assert.equal(velha.total, null, "chefe: 5 dias atrás sem valores");
+assert.equal(Number((await rel(ADM, d5, d5))[0].total), 90, "admin: qualquer dia");
+await db.exec(`update public.vendas set created_at = created_at + interval '5 days' where id = ${venda}`);
 
 // anular: só chefe+, motivo obrigatório; devolve ao estoque, grava quem/por quê e evento
 await fails(

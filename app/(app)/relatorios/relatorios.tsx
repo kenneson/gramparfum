@@ -100,7 +100,7 @@ const mes = (dia: string, atras: number) => {
   const fim = new Date(Date.UTC(a, m - atras, 0));
   return [ini.toISOString().slice(0, 10), fim.toISOString().slice(0, 10)] as const;
 };
-// Detalhado de vendedor e chefe: de hoje até 4 dias atrás (regra também no banco, private.relatorio_completo)
+// Detalhado e Fechamento de vendedor e chefe: de hoje até 4 dias atrás (regra também no banco, private.relatorio_completo)
 const DIAS_DETALHADO = 4;
 
 export function Relatorios() {
@@ -113,25 +113,20 @@ export function Relatorios() {
   const [editando, setEditando] = useState<Venda | null>(null);
   const [privacidade, setPrivacidade] = useState(false);
   // Faturamento só para a Administração. Vendedor/chefe: Detalhado de um dia, de hoje até 4 dias atrás (as próprias
-  // vendas e as dos colegas, menos quem está em Privacidade); Fechamento só hoje; outros períodos só em quantidade
+  // vendas e as dos colegas, menos quem está em Privacidade); Fechamento também até 4 dias; outros períodos só em quantidade
   // de combos/produtos. A regra vale também no banco.
   const restrito = profile.role < 100;
   const umDia = aba === "fechamento" || (restrito && aba === "detalhado");
-  const soHoje = restrito && aba === "fechamento";
   const hoje = hojeISO();
-  const minDia = restrito && aba === "detalhado" ? menosDias(hoje, DIAS_DETALHADO) : undefined;
-  const d1 = soHoje
-    ? hoje
-    : minDia && (d1Escolhido < minDia || d1Escolhido > hoje)
-      ? hoje
-      : d1Escolhido;
+  const minDia = restrito && umDia ? menosDias(hoje, DIAS_DETALHADO) : undefined;
+  const d1 = minDia && (d1Escolhido < minDia || d1Escolhido > hoje) ? hoje : d1Escolhido;
   const ate = umDia ? d1 : d2;
   const periodo = (de: string, a: string) => {
     setD1(de);
     setD2(a);
   };
 
-  // Fechamento do dia: vendedor também fecha o caixa quando o chefe não está, então vê a loja toda (só hoje)
+  // Fechamento do dia: vendedor também fecha o caixa quando o chefe não está, então vê a loja toda (até 4 dias atrás)
   const lojaToda = aba === "fechamento";
   const chave = `${d1}|${ate}|${lojaToda}`;
   const buscar = useCallback(async () => {
@@ -189,27 +184,25 @@ export function Relatorios() {
             </Select>
           </Field>
         )}
-        {!soHoje && (
-          <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto">
-            <Field label={umDia ? "Dia" : "De"}>
-              <Input
-                type="date"
-                value={d1}
-                min={minDia}
-                max={umDia ? (minDia ? hoje : undefined) : d2}
-                onChange={(e) => {
-                  setD1(e.target.value);
-                  if (umDia) setD2(e.target.value);
-                }}
-              />
+        <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto">
+          <Field label={umDia ? "Dia" : "De"}>
+            <Input
+              type="date"
+              value={d1}
+              min={minDia}
+              max={umDia ? (minDia ? hoje : undefined) : d2}
+              onChange={(e) => {
+                setD1(e.target.value);
+                if (umDia) setD2(e.target.value);
+              }}
+            />
+          </Field>
+          {!umDia && (
+            <Field label="Até">
+              <Input type="date" value={d2} min={d1} onChange={(e) => setD2(e.target.value)} />
             </Field>
-            {!umDia && (
-              <Field label="Até">
-                <Input type="date" value={d2} min={d1} onChange={(e) => setD2(e.target.value)} />
-              </Field>
-            )}
-          </div>
-        )}
+          )}
+        </div>
         {!umDia && (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => periodo(hoje, hoje)}>
@@ -224,16 +217,10 @@ export function Relatorios() {
           </div>
         )}
       </div>
-      {soHoje && (
-        <p className="-mt-3 mb-6 rounded-xl bg-card px-4 py-3 text-sm text-muted shadow-card">
-          <b className="text-ink">Hoje, {d1.split("-").reverse().join("/")}.</b> O fechamento de caixa é só do dia de
-          hoje. Para ver dias anteriores use o <b className="text-ink">Detalhado</b> (até {DIAS_DETALHADO} dias atrás) ou{" "}
-          <b className="text-ink">Combos</b> e <b className="text-ink">Produtos</b> (em quantidade, qualquer período).
-        </p>
-      )}
-      {restrito && aba === "detalhado" && (
+      {restrito && umDia && (
         <p className="-mt-3 mb-5 text-xs text-muted">
-          Vendas suas e dos colegas da loja, de hoje até {DIAS_DETALHADO} dias atrás.
+          {aba === "fechamento" ? "Caixa da loja toda" : "Vendas suas e dos colegas da loja"}, de hoje até{" "}
+          {DIAS_DETALHADO} dias atrás.
         </p>
       )}
       {restrito && !umDia && (
@@ -1084,7 +1071,7 @@ function EditarVenda({ venda, onClose, onSaved }: { venda: Venda; onClose: () =>
 }
 
 // Fechamento do dia: caixa (vendas − devoluções + recuperados) e estoque (entradas e saídas), para conferir no fim do dia.
-// Um dia só: vendedor/chefe veem os valores só de hoje (relatorio_vendas/relatorio_caixa liberam só hoje).
+// Um dia só: vendedor/chefe veem os valores de hoje até 4 dias atrás (relatorio_vendas/relatorio_caixa).
 // Vendedor também fecha o caixa quando o chefe não está: aqui vê a loja toda (p_loja_toda), não só as próprias.
 function Fechamento({
   vendas,

@@ -293,11 +293,12 @@ await db.exec(`update public.vendas set created_at = created_at - interval '4 da
 const d4 = await diaMenos(4);
 assert.equal(Number((await rel(CHEFE, d4, d4))[0].total), 90, "chefe: 4 dias atrás com valores");
 assert.equal(Number((await rel(VEND, d4, d4))[0].total), 90, "vendedor: 4 dias atrás com valores");
-assert.equal((await fech(VEND, d4, d4))[0].total, null, "fechamento da loja: valores só hoje");
+assert.equal(Number((await fech(VEND, d4, d4))[0].total), 90, "fechamento da loja: até 4 dias atrás com valores");
 await db.exec(`update public.vendas set created_at = created_at - interval '1 day' where id = ${venda}`);
 const d5 = await diaMenos(5);
 const [velha] = await rel(CHEFE, d5, d5);
 assert.equal(velha.total, null, "chefe: 5 dias atrás sem valores");
+assert.ok((await fech(VEND, d5, d5)).every((v) => v.total === null), "fechamento da loja: 5 dias atrás sem valores");
 assert.equal(Number((await rel(ADM, d5, d5))[0].total), 90, "admin: qualquer dia");
 await db.exec(`update public.vendas set created_at = created_at + interval '5 days' where id = ${venda}`);
 

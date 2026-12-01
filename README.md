@@ -21,13 +21,13 @@ Testes: `node --test lib/pagamento.test.ts` (regra de pagamento) e `node scripts
 
 | role | perfil | acesso |
 |---|---|---|
-| 50 | Vendedor | Caixa (só as próprias vendas) e **devolução** no Caixa, valores só do dia de hoje, **Fechamento do dia com a loja toda** (só hoje: fecha o caixa quando o chefe não está), anular venda com usuário e senha do chefe, Ranking, Inventário → **só contagem**: vê a contagem anterior, a diferença ainda pendente de cada produto e, ao digitar, se bateu ou quanto faltou/sobrou (e corrige a própria, com justificativa) |
+| 50 | Vendedor | Caixa (só as próprias vendas) e **devolução** no Caixa, valores só do dia de hoje, **Fechamento do dia com a loja toda** (de hoje até 4 dias atrás: fecha o caixa quando o chefe não está), anular venda com usuário e senha do chefe, Ranking, Inventário → **só contagem**: vê a contagem anterior, a diferença ainda pendente de cada produto e, ao digitar, se bateu ou quanto faltou/sobrou (e corrige a própria, com justificativa) |
 | 90 | Chefe de loja | + Gestão de equipe (**só cadastra vendedores**, que entram na loja dele; não edita pessoas nem escolhe lojas), valores só de hoje, editar/anular venda, trocar vendedor (venda paga e pedido não pago, só ativos), Inventário → **compra, amostra e contagem**. **Não faz devolução** |
 | 100 | Admin. geral de lojas | + tudo das lojas dele: faturamento de qualquer período, doação/estragou, estoque, **Recuperados**, metas (da loja e individuais), produtos, perfis, **remover** (tirar pessoa da loja/empresa, desfazer lançamento de outros, devolução e recuperação), Histórico e auditoria |
 | 200 | Admin. do sistema | tudo, todas as lojas, cria lojas, **exclui usuários** na Gestão (sem histórico: apaga de vez; com vendas/lançamentos: arquiva com usuário `excluido-…`, o nome fica nas vendas antigas). O usuário (login) sempre fica livre para cadastrar outra pessoa |
 
 **Faturamento só para Admin (>= 100).** Vendedor e chefe: **Detalhado** de um dia, de hoje até **4 dias atrás**, com as
-vendas (e valores) deles e dos colegas da loja (`private.relatorio_completo`); **Fechamento do dia** só hoje; em outros
+vendas (e valores) deles e dos colegas da loja (`private.relatorio_completo`); **Fechamento do dia** também de hoje até 4 dias atrás; em outros
 períodos (Combos/Produtos, com atalhos Hoje / Este mês / Mês passado) só quantidades — sem nenhum valor.
 **Privacidade** (botão em Relatórios, só admin do sistema): vendedores marcados (`privacidade`, `definir_privacidade`)
 têm nome, vendas e valores por forma retirados do Detalhado, do Fechamento do dia e do total da loja para todos abaixo
